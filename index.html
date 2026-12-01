@@ -2052,7 +2052,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-01-02';
+const APP_BUILD = '2026-12-01-03';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -5630,7 +5630,7 @@ function renderModal(){
       return `
         <tr>
           <td><input type="text" class="fin-empresa-campo" list="empresas-datalist" value="${esc(e.nome)}" placeholder="Razão social" ${podeVisar?'':'disabled'}
-                 onchange="onEmpresaCursoNomeChange(this,${e.id})" />${podeVisar && pedidoVinculadoDe('lancamento_empresas', e.id) ? `<button type="button" class="selo-empresas" title="Ver dados do pedido de nota (empenho, etc.)" onclick="abrirDadosPedidoVinculado('lancamento_empresas',${e.id})">📋</button>` : ''}${podeVisar ? `<button type="button" class="action-btn" title="Mover para outro lançamento" onclick="abrirMoverEmpresa(${e.id})">➡️</button>` : ''}${podeVisar ? `<button type="button" class="action-btn danger" title="Excluir esta empresa" onclick="removeEmpresaCurso(${e.id})">✕</button>` : ''}</td>
+                 onchange="onEmpresaCursoNomeChange(this,${e.id})" />${podeVisar && pedidosVinculadosDe('lancamento_empresas', e.id).length ? `<button type="button" class="selo-empresas" title="Ver dados do(s) pedido(s) de nota (empenho, etc.)" onclick="abrirDadosPedidoVinculado('lancamento_empresas',${e.id})">📋${pedidosVinculadosDe('lancamento_empresas', e.id).length > 1 ? ' '+pedidosVinculadosDe('lancamento_empresas', e.id).length : ''}</button>` : ''}${podeVisar ? `<button type="button" class="action-btn" title="Mover para outro lançamento" onclick="abrirMoverEmpresa(${e.id})">➡️</button>` : ''}${podeVisar ? `<button type="button" class="action-btn danger" title="Excluir esta empresa" onclick="removeEmpresaCurso(${e.id})">✕</button>` : ''}</td>
           <td>
             <input type="text" class="fin-empresa-campo" value="${esc(formatCnpj(e.cnpj))}" placeholder="00.000.000/0000-00" ${podeVisar?'':'disabled'}
                    oninput="this.value=formatCnpj(this.value)" onchange="updateEmpresaCurso(${e.id},'cnpj',this.value)" />
@@ -5956,6 +5956,26 @@ function renderModal(){
             <button class="modal-btn modal-btn-ghost" onclick="closeModal()">Cancelar</button>
             <button class="modal-btn modal-btn-primary" ${m.escolhido?'':'disabled'} onclick="confirmarVinculoPedido()">Vincular</button>
           </div>
+        </div>
+      </div>
+    `;
+  }
+  if(m.type === 'pedidos-vinculados-lista'){
+    const pedidos = m.pedidos || [];
+    return `
+      <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+        <div class="modal-box">
+          <div class="modal-msg">📋 ${pedidos.length} pedidos de nota vinculados aqui</div>
+          <div class="divisao-explica">Este lançamento cobre mais de um pedido de nota (por exemplo, a nota foi dividida em partes). Escolha qual ver:</div>
+          <div class="divisao-lista">
+            ${pedidos.map(function(p){
+              return `<button type="button" class="modal-btn modal-btn-ghost" style="width:100%;display:flex;justify-content:space-between;gap:10px;" onclick="abrirDadosPedidoPorBusca(${p.id})">
+                <span>${esc(p.cliente||'—')}${p.observacoes ? ' · '+esc(p.observacoes) : ''}</span>
+                <b>${fmtMoney(Number(p.valor)||0)}</b>
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="modal-actions"><button class="modal-btn modal-btn-primary" onclick="closeModal()">Fechar</button></div>
         </div>
       </div>
     `;
@@ -10663,14 +10683,23 @@ async function confirmarCriarLancamentoDoPedido(pedidoId, produto, nomeBruto){
   finalizarVinculoPedido(pedido.id, 'lancamento_empresas', nova.id);
 }
 /* Caminho INVERSO do "ver lançamento": a partir de uma venda ou de uma
-   empresa (Consultoria/Órgãos Públicos/Cursos), acha o pedido de nota
-   que deu origem a ela — pra mostrar CNPJ/responsável/telefone/e-mail/
-   empenho sem precisar ir catar isso em Pedidos de Nota. Vendas não tem
-   onde guardar esses campos (só cnpj); as empresas guardam uma cópia na
-   hora do vínculo, mas nunca o empenho — por isso vale sempre buscar o
-   pedido original, que é a fonte única desses dados. */
+   empresa (Consultoria/Órgãos Públicos/Cursos), acha o(s) pedido(s) de
+   nota que deram origem a ela — pra mostrar CNPJ/responsável/telefone/
+   e-mail/empenho sem precisar ir catar isso em Pedidos de Nota. Vendas
+   não tem onde guardar esses campos (só cnpj); as empresas guardam uma
+   cópia na hora do vínculo, mas nunca o empenho — por isso vale sempre
+   buscar o pedido original, que é a fonte única desses dados.
+
+   Uma nota pode ter sido dividida em mais de um pedido (ex: duas notas
+   fiscais pro mesmo contrato), e os dois acabam vinculados ao MESMO
+   lançamento — por isso isto devolve uma LISTA, nunca só o primeiro que
+   achar, senão o segundo pedido "some" (ele continua vinculado certinho
+   no banco, só não aparecia em lugar nenhum da tela). */
+function pedidosVinculadosDe(tabela, id){
+  return (pedidosNota||[]).filter(function(p){ return p.status === 'vinculado' && p.vinculadoTabela === tabela && p.vinculadoId === id; });
+}
 function pedidoVinculadoDe(tabela, id){
-  return (pedidosNota||[]).find(function(p){ return p.status === 'vinculado' && p.vinculadoTabela === tabela && p.vinculadoId === id; }) || null;
+  return pedidosVinculadosDe(tabela, id)[0] || null;
 }
 /* Coluna "Anexo" de toda nota (Empresas por lançamento, Notas lançadas,
    Sistema): sem isto, só o arquivo da nota EMITIDA (notaArquivoPath)
@@ -10679,9 +10708,9 @@ function pedidoVinculadoDe(tabela, id){
    atrás do ícone 📋, e sumiam de vista assim que o pedido saía da lista
    de pendentes. Agora os dois aparecem juntos, na mesma célula. */
 function anexoNotaCelulaHtml(tabela, id, entKey, notaArquivoPath, notaArquivoNome, podeVisar){
-  const pedido = pedidoVinculadoDe(tabela, id);
-  const anexosPedidoHtml = (pedido && pedido.anexos && pedido.anexos.length)
-    ? pedido.anexos.map(function(a){
+  const pedidos = pedidosVinculadosDe(tabela, id);
+  const anexosPedidoHtml = pedidos.flatMap(function(pedido){
+      return (pedido.anexos||[]).map(function(a){
         // Mesmo depois de vinculado, o anexo que veio junto do PEDIDO (não
         // o da nota emitida) pode ter sido carregado errado — sem um jeito
         // de tirar só ele aqui, o remédio virava excluir a empresa inteira.
@@ -10689,8 +10718,8 @@ function anexoNotaCelulaHtml(tabela, id, entKey, notaArquivoPath, notaArquivoNom
           <button type="button" class="anexo-link" title="${esc(a.nome||'')} — anexado no pedido de nota" onclick="verAnexoPedidoNota(${pedido.id},'${a.path}')">📎 ${esc(a.nome||'arquivo')}</button>
           ${isAdmin ? `<button type="button" class="anexo-remover" title="Remover este anexo do pedido" onclick="removerAnexoPedidoNota(${pedido.id},'${a.path}')">✕</button>` : ''}
         </span>`;
-      }).join('')
-    : '';
+      });
+    }).join('');
   // Além do arquivo principal da nota, dá pra anexar mais — contrato,
   // comprovante, etc. — sem precisar tirar o que já tem pra colocar outro.
   const extras = notaAnexosExtra.filter(function(a){ return a.tabela === tabela && a.registroId === id; });
@@ -10719,10 +10748,17 @@ function anexoNotaCelulaHtml(tabela, id, entKey, notaArquivoPath, notaArquivoNom
 }
 function abrirDadosPedidoVinculado(tabela, id){
   if(!isAdmin && !isFinanceiro) return;
-  const pedido = pedidoVinculadoDe(tabela, id);
-  if(!pedido) return;
-  modalState = { type:'dados-pedido-vinculado', pedido: pedido };
-  carregarStatusNotaPedido(pedido.id);
+  const pedidos = pedidosVinculadosDe(tabela, id);
+  if(!pedidos.length) return;
+  if(pedidos.length === 1){
+    modalState = { type:'dados-pedido-vinculado', pedido: pedidos[0] };
+    carregarStatusNotaPedido(pedidos[0].id);
+  } else {
+    // Mais de um pedido aponta pra este mesmo lançamento (nota dividida
+    // em partes) — lista os dois antes de abrir os dados de cada um,
+    // senão só o primeiro aparecia e o resto ficava invisível.
+    modalState = { type:'pedidos-vinculados-lista', pedidos: pedidos };
+  }
   render();
 }
 /* A modal só tem os dados do PEDIDO (o que a pessoa preencheu) — pra
@@ -11279,7 +11315,7 @@ function renderVendasSection(){
           ${row.parcelaLabel ? `<span class="parcela-badge" title="Parcela ${row.parcelaLabel} deste contrato">🧩 ${row.parcelaLabel}</span>` : ''}
           ${isVendasRowDuplicate(row) ? `<span class="dup-badge" title="Já existe outro lançamento com o mesmo cliente, mês e valor — confira se não é duplicado">🔁 Duplicado</span>` : ''}
         </td>
-        <td class="cliente col-nome"><input type="text" list="empresas-datalist" data-id="${row.id}" data-field="cliente" value="${esc(row.cliente)}" placeholder="Cliente" oninput="onTextInput(this)" onchange="onClienteVendaEscolhido(this)" />${row.avancado ? '<span class="selo-avancado" title="Processo avançado — sinalização manual, não mexe em comissão nem ranking">🔥 Avançado</span>' : ''}${row.renovacao ? '<span class="selo-renovacao" title="Renovação: vale comissão, mas não conta no ranking de desempenho">♻️ Renovação</span>' : (row.novoContrato ? '<span class="selo-novo" title="Contrato novo: conta no ranking e nas comissões como qualquer venda">✨ Contrato novo</span>' : (row.upgrade ? '<span class="selo-upgrade" title="Upgrade: cliente que subiu de plano. É receita nova e conta no ranking">⬆️ Upgrade</span>' : ''))}${(isAdmin||isFinanceiro) && pedidoVinculadoDe('vendas', row.id) ? `<button type="button" class="selo-empresas" title="Ver CNPJ/responsável/telefone/e-mail/empenho do pedido de nota" onclick="abrirDadosPedidoVinculado('vendas',${row.id})">📋 Dados do pedido</button>` : ''}</td>
+        <td class="cliente col-nome"><input type="text" list="empresas-datalist" data-id="${row.id}" data-field="cliente" value="${esc(row.cliente)}" placeholder="Cliente" oninput="onTextInput(this)" onchange="onClienteVendaEscolhido(this)" />${row.avancado ? '<span class="selo-avancado" title="Processo avançado — sinalização manual, não mexe em comissão nem ranking">🔥 Avançado</span>' : ''}${row.renovacao ? '<span class="selo-renovacao" title="Renovação: vale comissão, mas não conta no ranking de desempenho">♻️ Renovação</span>' : (row.novoContrato ? '<span class="selo-novo" title="Contrato novo: conta no ranking e nas comissões como qualquer venda">✨ Contrato novo</span>' : (row.upgrade ? '<span class="selo-upgrade" title="Upgrade: cliente que subiu de plano. É receita nova e conta no ranking">⬆️ Upgrade</span>' : ''))}${(isAdmin||isFinanceiro) && pedidosVinculadosDe('vendas', row.id).length ? `<button type="button" class="selo-empresas" title="Ver CNPJ/responsável/telefone/e-mail/empenho do(s) pedido(s) de nota" onclick="abrirDadosPedidoVinculado('vendas',${row.id})">📋 ${pedidosVinculadosDe('vendas', row.id).length > 1 ? pedidosVinculadosDe('vendas', row.id).length + ' pedidos' : 'Dados do pedido'}</button>` : ''}</td>
         <td class="venda">
           <select data-id="${row.id}" onchange="onVendaSelect(this)">
             <option value="">—</option>
