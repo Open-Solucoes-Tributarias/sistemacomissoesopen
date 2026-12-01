@@ -11930,10 +11930,16 @@ function allParceirosDaLinha(row){
 }
 function entityRemainingAfterPartner(row){
   const valorContrato = Number(row.valorContrato)||0;
+  // Honorário de professor só existe em Cursos (consultoria/publicos nunca
+  // preenchem esse campo, então aqui é sempre 0 pra elas) — a comissão da
+  // equipe é calculada sobre o que sobra do contrato depois de pagar quem
+  // deu a aula, não sobre o valor cheio.
+  const honorarios = (Number(row.honorarioProfessor)||0) + (Number(row.honorarioProfessor2)||0);
+  const base = valorContrato - honorarios;
   const parceiros = allParceirosDaLinha(row);
-  if(!parceiros.length) return valorContrato;
+  if(!parceiros.length) return base;
   const totalPct = parceiros.reduce(function(a,p){ return a + p.percent; }, 0);
-  return valorContrato - (valorContrato * (totalPct/100));
+  return base - (base * (totalPct/100));
 }
 
 function getRowSellerAssignments(r){
