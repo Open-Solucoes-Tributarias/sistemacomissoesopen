@@ -1139,6 +1139,23 @@
 
   .meta-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
   @media (max-width:560px){ .meta-form-grid{grid-template-columns:1fr;} }
+
+  /* Pedidos de Nota: tabela de 15 colunas é ótima no computador, mas no
+     celular obriga a rolar de lado até achar o botão "Vincular" — quem
+     está vinculando nota só com o celular na mão (sem notebook por perto)
+     não acha. Abaixo de 720px troca pra cartão empilhado, com "Vincular"
+     logo no topo; acima disso continua a tabela de sempre. */
+  .pedidos-cards-mobile{display:none;}
+  @media (max-width:720px){
+    .pedidos-tabela-desktop{display:none;}
+    .pedidos-cards-mobile{display:block;padding:14px;}
+    .pedido-card{border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px;background:var(--surface);}
+    .pedido-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;}
+    .pedido-card-cliente{font-weight:800;font-size:14px;color:var(--ink);}
+    .pedido-card-sub{font-size:11.5px;color:var(--ink-faint);margin-top:2px;}
+    .pedido-card .meta-form-grid{grid-template-columns:1fr;gap:10px;}
+    .pedido-card-excluir{width:100%;margin-top:10px;color:#B91C1C;}
+  }
   .meta-field{display:block;margin-bottom:12px;}
   .meta-field > span{display:block;font-size:12.5px;font-weight:700;color:var(--ink-soft);margin-bottom:5px;}
   .meta-field select, .meta-field input{
@@ -2052,7 +2069,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-01-03';
+const APP_BUILD = '2026-12-07-01';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -11085,13 +11102,77 @@ function renderPedidosNotaPanel(){
       <td><button type="button" class="anexo-remover" title="Excluir este pedido" onclick="excluirPedidoNota(${p.id})">✕</button></td>
     </tr>`;
   };
+  // No celular, a tabela de 15 colunas obriga a rolar de lado até achar o
+  // botão "Vincular" lá no fim da linha — na prática, ninguém encontra. O
+  // cartão empilhado (mesmos campos, mesmos onchange, só em pé em vez de
+  // deitado) deixa "Vincular" logo no topo, sem precisar rolar de lado.
+  // As duas versões convivem no HTML; o CSS é que decide qual aparece,
+  // conforme a largura da tela.
+  const cartao = function(p){
+    const campo = function(rotulo, html){ return `<label class="meta-field"><span>${rotulo}</span>${html}</label>`; };
+    if(!podeAgir){
+      return `
+        <div class="pedido-card">
+          <div class="pedido-card-top">
+            <div>
+              <div class="pedido-card-cliente">${esc(p.cliente)}</div>
+              <div class="pedido-card-sub">${esc(p.solicitanteNome) || '—'} · pedido em ${new Date(p.criadoEm).toLocaleDateString('pt-BR')}</div>
+            </div>
+            <span class="usuario-tag">Pendente</span>
+          </div>
+          <div class="meta-form-grid">
+            ${campo('CNPJ', `<div class="meta-field-valor">${esc(formatCnpj(p.cnpj)) || '—'}</div>`)}
+            ${campo('Responsável', `<div class="meta-field-valor">${esc(p.responsavel) || '—'}</div>`)}
+            ${campo('Telefone', `<div class="meta-field-valor">${esc(p.telefone) || '—'}</div>`)}
+            ${campo('E-mail', `<div class="meta-field-valor">${esc(p.email) || '—'}</div>`)}
+            ${campo('Valor', `<div class="meta-field-valor">${p.valor===null||p.valor===undefined?'—':fmtMoney(p.valor)}</div>`)}
+            ${campo('Produto', `<div class="meta-field-valor">${p.produto ? esc(p.produto) : '—'}</div>`)}
+            ${campo('Empenho', `<div class="meta-field-valor">${p.empenho ? esc(p.empenho) : '—'}</div>`)}
+            ${campo('Não emitir antes de', `<div class="meta-field-valor">${p.dataMinimaEmissao ? formatarDataIso(p.dataMinimaEmissao) : '—'}</div>`)}
+          </div>
+          ${(p.observacoes || p.anexos && p.anexos.length) ? `<label class="meta-field"><span>Observações</span><div class="meta-field-valor">${esc(p.observacoes) || '—'}</div></label>` : ''}
+          ${p.anexos && p.anexos.length ? `<label class="meta-field"><span>Anexo</span>${anexosCelula(p, false)}</label>` : ''}
+        </div>`;
+    }
+    return `
+      <div class="pedido-card">
+        <div class="pedido-card-top">
+          <div>
+            <div class="pedido-card-cliente">${esc(p.solicitanteNome) || '—'} · pedido em ${new Date(p.criadoEm).toLocaleDateString('pt-BR')}</div>
+          </div>
+          <button class="modal-btn modal-btn-primary" onclick="abrirVincularPedido(${p.id})">Vincular</button>
+        </div>
+        <div class="meta-form-grid">
+          ${campo('Cliente / Empresa', `<input type="text" class="fin-empresa-campo" value="${esc(p.cliente)}" onchange="updatePedidoNotaCampo(${p.id},'cliente',this.value)" />`)}
+          ${campo('CNPJ', `<input type="text" class="fin-empresa-campo" value="${esc(formatCnpj(p.cnpj))}" oninput="this.value=formatCnpj(this.value)" onchange="updatePedidoNotaCampo(${p.id},'cnpj',this.value)" />`)}
+          ${campo('Responsável', `<input type="text" class="fin-empresa-campo" value="${esc(p.responsavel)}" onchange="updatePedidoNotaCampo(${p.id},'responsavel',this.value)" />`)}
+          ${campo('Telefone', `<input type="text" class="fin-empresa-campo" value="${esc(p.telefone)}" onchange="updatePedidoNotaCampo(${p.id},'telefone',this.value)" />`)}
+          ${campo('E-mail', `<input type="email" class="fin-empresa-campo" value="${esc(p.email)}" onchange="updatePedidoNotaCampo(${p.id},'email',this.value)" />`)}
+          ${campo('Valor', `<div class="currency-wrap"><span class="currency-prefix">R$</span><input class="num fin-empresa-campo" type="number" step="0.01" value="${p.valor===null||p.valor===undefined?'':p.valor}" onchange="updatePedidoNotaCampo(${p.id},'valor',this.value)" /></div>`)}
+          ${campo('Produto', `<select class="fin-empresa-campo" onchange="updatePedidoNotaCampo(${p.id},'produto',this.value)">
+            <option value="" ${!p.produto?'selected':''}>—</option>
+            <option value="Sistema" ${p.produto==='Sistema'?'selected':''}>Sistema</option>
+            <option value="Consultoria" ${p.produto==='Consultoria'?'selected':''}>Consultoria</option>
+            <option value="Órgãos Públicos" ${p.produto==='Órgãos Públicos'?'selected':''}>Órgãos Públicos</option>
+            <option value="Cursos" ${p.produto==='Cursos'?'selected':''}>Cursos</option>
+            <option value="GTAP" ${p.produto==='GTAP'?'selected':''}>GTAP</option>
+          </select>`)}
+          ${campo('Empenho', `<input type="text" class="fin-empresa-campo" value="${esc(p.empenho||'')}" onchange="updatePedidoNotaCampo(${p.id},'empenho',this.value)" />`)}
+          ${campo('Não emitir antes de', `<input type="date" class="fin-empresa-campo" value="${esc(p.dataMinimaEmissao||'')}" onchange="updatePedidoNotaCampo(${p.id},'dataMinimaEmissao',this.value)" />`)}
+        </div>
+        ${campo('Observações', `<input type="text" class="fin-empresa-campo" value="${esc(p.observacoes||'')}" onchange="updatePedidoNotaCampo(${p.id},'observacoes',this.value)" />`)}
+        ${p.anexos && p.anexos.length ? `<label class="meta-field"><span>Anexo</span>${anexosCelula(p, true)}</label>` : ''}
+        <button type="button" class="modal-btn modal-btn-ghost pedido-card-excluir" title="Excluir este pedido" onclick="excluirPedidoNota(${p.id})">✕ Excluir pedido</button>
+      </div>`;
+  };
   return panel('pedidos-nota', '📋 Pedidos de Nota' + (pendentes.length ? ` (${pendentes.length} pendente${pendentes.length===1?'':'s'})` : ''), `
-    <div class="table-scroll">
+    <div class="table-scroll pedidos-tabela-desktop">
       <table class="table-plain">
         <thead><tr><th>Solicitante</th><th>Cliente</th><th>CNPJ</th><th>Responsável</th><th>Telefone</th><th>E-mail</th><th class="num">Valor</th><th>Produto</th><th>Empenho</th><th>Pedido em</th><th>Não emitir antes de</th><th>Anexo</th><th>Observações</th><th></th><th></th></tr></thead>
         <tbody>${pendentes.map(linha).join('')}</tbody>
       </table>
     </div>
+    <div class="pedidos-cards-mobile">${pendentes.map(cartao).join('')}</div>
   `, { flush:true, meta: `<b>${lista.length}</b> pedido${lista.length===1?'':'s'} pendente${lista.length===1?'':'s'}` });
 }
 
