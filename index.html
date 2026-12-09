@@ -2069,7 +2069,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-07-01';
+const APP_BUILD = '2026-12-09-01';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -11977,7 +11977,17 @@ function getEntityVisible(key){
   const mainField = ENTITIES[key].fields[0].key;
   if(st.search.main.trim()){
     const q = st.search.main.trim().toLowerCase();
-    list = list.filter(r => (r[mainField]||"").toLowerCase().includes(q));
+    // Em Cursos/Órgãos Públicos (hasEmpresas), o nome que a pessoa procura
+    // costuma ser o da EMPRESA cadastrada dentro do lançamento (ex: "INST.
+    // FED. DO PARANÁ"), não o nome do curso/contrato em si (ex: "IN COMPANY
+    // IFPB") — sem isso, buscar pela empresa não achava nada.
+    list = list.filter(r => {
+      if((r[mainField]||"").toLowerCase().includes(q)) return true;
+      if(ENTITIES[key].hasEmpresas && Array.isArray(r.empresas)){
+        return r.empresas.some(function(e){ return (e.nome||"").toLowerCase().includes(q); });
+      }
+      return false;
+    });
   }
   if(st.search.parceiro.trim()){
     const q = st.search.parceiro.trim().toLowerCase();
@@ -12545,7 +12555,7 @@ function renderEntitySection(key){
     ${fieldFilterRowsHtml}
 
     <div class="search-row">
-      <input id="search-${key}-main" class="search-input" type="text" placeholder="🔍 Buscar ${cfg.fields[0].label.toLowerCase()}..." value="${esc(st.search.main)}" oninput="onEntitySearchInput(this,'${key}','main')" />
+      <input id="search-${key}-main" class="search-input" type="text" placeholder="🔍 Buscar ${cfg.fields[0].label.toLowerCase()}${cfg.hasEmpresas ? ' ou empresa' : ''}..." value="${esc(st.search.main)}" oninput="onEntitySearchInput(this,'${key}','main')" />
       <input id="search-${key}-parceiro" class="search-input" type="text" placeholder="🔍 Buscar parceiro..." value="${esc(st.search.parceiro)}" oninput="onEntitySearchInput(this,'${key}','parceiro')" />
       ${cfg.fields.some(f => f.key === 'colaborador') ? `<input id="search-${key}-colaborador" class="search-input" type="text" placeholder="🔍 Buscar colaborador..." value="${esc(st.search.colaborador)}" oninput="onEntitySearchInput(this,'${key}','colaborador')" />` : ''}
     </div>
