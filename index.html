@@ -2069,7 +2069,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-09-01';
+const APP_BUILD = '2026-12-10-01';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -9217,7 +9217,9 @@ function renderParceirosSection(){
         <td class="del-cell">${partnerMonthFilter!=="Todos" ? `
           ${isAdmin ? `<button class="action-btn" title="Dividir esse pagamento entre folha (CLT) e nota(s) fiscal(is) PJ" onclick="abrirDivisaoFechamento('${escJs(l.pessoa)}','${escJs(partnerMonthFilter)}')">💰</button>` : ''}
           <button class="action-btn" title="Gerar comprovante em PDF dos recebíveis de ${esc(l.pessoa)} em ${esc(partnerMonthFilter)}" onclick="imprimirComprovanteFechamento('${escJs(l.pessoa)}','${escJs(partnerMonthFilter)}')">🧾</button>
-        ` : ''}</td>
+        ` : ''}
+          <button class="action-btn" title="Gerar relatório do ano inteiro de ${esc(l.pessoa)} — comissão e desempenho juntos" onclick="imprimirRelatorioAnualPessoa('${escJs(l.pessoa)}',${yearFilter})">📅</button>
+        </td>
       </tr>`).join('');
 
   const sellerBreakdownRowsHtml = sellersForCurrentUser().map(s => {
@@ -15036,6 +15038,110 @@ function imprimirComprovanteFechamento(pessoa, mes){
     document.body.appendChild(div);
   }
   div.innerHTML = montarComprovanteFechamento(pessoa, mes);
+  document.body.classList.add('imprimindo-relatorio');
+  const limpar = function(){
+    document.body.classList.remove('imprimindo-relatorio');
+    window.removeEventListener('afterprint', limpar);
+  };
+  window.addEventListener('afterprint', limpar);
+  setTimeout(function(){ window.print(); setTimeout(limpar, 1500); }, 60);
+}
+
+/* Mesma ideia do comprovante mensal, mas pro ANO inteiro — reaproveita
+   detalheFechamento() passando 'Todos' como mês (o mesmo caminho que já
+   alimenta a coluna "Todos" do Resumo Geral), então soma certinho sem
+   duplicar nada. Não tem a seção "Como pagar" (CLT/PJ): essa divisão é
+   por mês, não faz sentido somada no ano. Junto do extrato financeiro,
+   entra um resumo de desempenho (os mesmos indicadores do Relatório de
+   Desempenho, mês a mês) pra mostrar também quanto a pessoa vendeu, não
+   só quanto ela ganhou — sem mexer em nenhum valor de comissão. */
+function montarRelatorioAnualPessoa(pessoa, ano){
+  const agora = new Date();
+  const emitido = agora.toLocaleDateString('pt-BR') + ' às ' + agora.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+
+  const origens = [
+    {key:'sistema', label:'Sistema'},
+    {key:'publicos', label:'Órgãos Públicos'},
+    {key:'consultoria', label:'Consultoria'},
+    {key:'cursos', label:'Cursos'},
+    {key:'bonus', label:'Bônus'},
+    {key:'salario', label:'Salário fixo'},
+  ];
+  let linhas = [];
+  origens.forEach(function(o){ linhas = linhas.concat(detalheFechamento(pessoa, o.key, 'Todos')); });
+  linhas.sort(function(a,b){ return MONTHS.indexOf(a.mes) - MONTHS.indexOf(b.mes); });
+  const totalComissao = linhas.reduce(function(a,l){ return a + l.comissao; }, 0);
+
+  const linhasHtml = linhas.map(function(l){
+    return `<tr><td>${esc(monthShort(l.mes))}</td><td>${esc(l.origemLabel)}</td><td>${esc(l.cliente)}</td>
+      <td class="num">${l.valorContrato===null||l.valorContrato===undefined?'—':fmtMoney(l.valorContrato)}</td>
+      <td class="num">${l.percent===null||l.percent===undefined?'—':esc(l.percent)+'%'}</td>
+      <td class="num destaque">${fmtMoney(l.comissao)}</td></tr>`;
+  });
+
+  // Só mostra no relatório os indicadores que essa pessoa realmente lançou
+  // em algum mês do ano — lista vazia (ex: Gustavo não lança "Reuniões")
+  // não precisa aparecer como uma linha de zeros o ano inteiro.
+  const indicadoresComDado = METRICAS.filter(function(m){
+    return MONTHS.some(function(mes){ return valorMetrica(pessoa, mes, m.key) !== 0; });
+  });
+  const desempenhoHtml = indicadoresComDado.length ? `
+    <section class="rel-sec">
+      <h2>Desempenho — ${esc(pessoa)} em ${ano}</h2>
+      <div class="table-scroll">
+        <table class="rel-tabela">
+          <thead><tr><th>Indicador</th>${MONTHS.map(function(m){ return `<th class="num">${monthShort(m)}</th>`; }).join('')}<th class="num">Total</th></tr></thead>
+          <tbody>
+            ${indicadoresComDado.map(function(m){
+              const totalIndicador = MONTHS.reduce(function(a, mes){ return a + valorMetrica(pessoa, mes, m.key); }, 0);
+              return `<tr><td>${esc(m.label)}</td>${MONTHS.map(function(mes){ return `<td class="num">${fmtMetrica(m, valorMetrica(pessoa, mes, m.key))}</td>`; }).join('')}<td class="num destaque">${fmtMetrica(m, totalIndicador)}</td></tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>` : '';
+
+  return `
+    <div class="rel-doc">
+      <header class="rel-faixa">
+        <div class="rel-faixa-globo">${logoGloboSvg(150, '#ffffff')}</div>
+        <div class="rel-marca">
+          ${marcaOpenHtml({tam:32, clara:true, cor:'#8FCBF5'})}
+          <div class="rel-divisor"></div>
+          <div>
+            <div class="rel-empresa">HUB Comercial · Painel Diretoria Comercial</div>
+            <h1>Relatório anual — ${esc(pessoa)}</h1>
+          </div>
+        </div>
+        <div class="rel-emissao">
+          <div class="rel-emissao-tit">Ano de ${ano}</div>
+          <div class="rel-emissao-sub">Emitido em ${esc(emitido)}</div>
+        </div>
+      </header>
+      <div class="rel-faixa-linha"></div>
+
+      <section class="rel-sec">
+        <div class="rel-cards">
+          <div class="rel-card rel-card-total"><span>Total de comissão no ano</span><b>${fmtMoney(totalComissao)}</b></div>
+        </div>
+        ${relTabela(
+          [{label:'Mês'},{label:'Origem'},{label:'Cliente/Empresa'},{label:'Valor do contrato',num:true},{label:'%',num:true},{label:'Comissão',num:true}],
+          linhasHtml, 'Nenhum recebível de ' + pessoa + ' em ' + ano + '.')}
+        <p class="rel-nota">Considera só o que já está liberado para pagamento — o que ainda espera o cliente pagar não entra aqui.</p>
+      </section>
+      ${desempenhoHtml}
+    </div>
+  `;
+}
+
+function imprimirRelatorioAnualPessoa(pessoa, ano){
+  let div = document.getElementById('relatorio-print');
+  if(!div){
+    div = document.createElement('div');
+    div.id = 'relatorio-print';
+    document.body.appendChild(div);
+  }
+  div.innerHTML = montarRelatorioAnualPessoa(pessoa, ano);
   document.body.classList.add('imprimindo-relatorio');
   const limpar = function(){
     document.body.classList.remove('imprimindo-relatorio');
