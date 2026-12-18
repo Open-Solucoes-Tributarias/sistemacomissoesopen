@@ -1922,6 +1922,7 @@ let novaVersaoDisponivel = false;   // true quando checkForNewVersion() percebe 
 let dadosDesatualizados = false;   // true quando verificarDadosDesatualizados() percebe que vendas/lançamentos mudaram no banco depois que esta aba carregou — ver verificarDadosDesatualizados()
 let assinaturaVendasCheck = null;
 let assinaturaLancamentosCheck = null;
+let assinaturaPedidosCheck = null;
 let metas = [];      // regras de meta: gatilho da empresa que premia uma pessoa
 let metasNextId = 1;
 let pagamentosMonthFilter = "Todos";
@@ -2069,7 +2070,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-10-01';
+const APP_BUILD = '2026-12-18-01';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -17310,20 +17311,29 @@ async function verificarDadosDesatualizados(){
   if(dadosDesatualizados) return;
   if(!authSession || !initialDataLoaded || isSolicitante) return;
   try{
-    const [vendasAgora, lancamentosAgora] = await Promise.all([
+    const [vendasAgora, lancamentosAgora, pedidosAgora] = await Promise.all([
       sbSelectOpcional('vendas', 'select=id,mes,ano,valor,pago,mes_pagamento,nota_emitida,pode_emitir,cnpj&order=id.asc', null),
       sbSelectOpcional('lancamentos', 'select=id,entidade,mes,ano,valor_contrato,pago,mes_pagamento,nota_emitida,pode_emitir&order=id.asc', null),
+      // Vincular um pedido a um lançamento que já existia não muda NENHUM
+      // campo de vendas/lancamentos acima — a TRE PR é um exemplo real
+      // disso: o lançamento já estava lá, só ganhou o vínculo. Sem conferir
+      // pedidos_nota também, quem já tinha a aba aberta nunca via o aviso
+      // de atualizar, e o "📋 Dados do pedido" simplesmente não aparecia
+      // pra ela, com cara de "sumiu"/"sem dados".
+      sbSelectOpcional('pedidos_nota', 'select=id,status,vinculado_tabela,vinculado_id,vinculado_em&order=id.asc', null),
     ]);
-    if(vendasAgora === null || lancamentosAgora === null) return;   // erro/RLS: nunca compara com "vazio" por engano
+    if(vendasAgora === null || lancamentosAgora === null || pedidosAgora === null) return;   // erro/RLS: nunca compara com "vazio" por engano
     const novaAssinaturaVendas = JSON.stringify(vendasAgora);
     const novaAssinaturaLancamentos = JSON.stringify(lancamentosAgora);
+    const novaAssinaturaPedidos = JSON.stringify(pedidosAgora);
     const primeiraChecagem = assinaturaVendasCheck === null;
-    if(!primeiraChecagem && (novaAssinaturaVendas !== assinaturaVendasCheck || novaAssinaturaLancamentos !== assinaturaLancamentosCheck)){
+    if(!primeiraChecagem && (novaAssinaturaVendas !== assinaturaVendasCheck || novaAssinaturaLancamentos !== assinaturaLancamentosCheck || novaAssinaturaPedidos !== assinaturaPedidosCheck)){
       dadosDesatualizados = true;
       render();
     }
     assinaturaVendasCheck = novaAssinaturaVendas;
     assinaturaLancamentosCheck = novaAssinaturaLancamentos;
+    assinaturaPedidosCheck = novaAssinaturaPedidos;
   }catch(e){ /* rede instável não deve incomodar ninguém com isso */ }
 }
 
