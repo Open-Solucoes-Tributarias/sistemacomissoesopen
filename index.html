@@ -2070,7 +2070,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-18-01';
+const APP_BUILD = '2026-12-18-02';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -12324,6 +12324,7 @@ function updateEntitySummaries(key){
 function renderEntitySection(key){
   const cfg = ENTITIES[key];
   const st = state[key];
+  const podeVisar = isAdmin || isFinanceiro;
   const visible = getEntityVisible(key);
   const totals = computeEntityTotals(key, visible);
   const visibleVendors = st.vendorFilter === "Todos" ? entityVendorsForCurrentUser(key) : [st.vendorFilter];
@@ -12375,7 +12376,7 @@ function renderEntitySection(key){
     : `Nenhum lançamento ainda. Clique em "+ Novo lançamento" para começar.`;
 
   const maxExtra = visible.reduce((max,r) => Math.max(max, Array.isArray(r.extraVendedores)?r.extraVendedores.length:0), 0);
-  const colCount = 2 + cfg.fields.length + 7 + (maxExtra*2) + (cfg.hasPagamento?1:0) + (cfg.hasVendasPorVendedor?1:0) + (cfg.hasVendedorResponsavel?1:0);
+  const colCount = 2 + cfg.fields.length + 7 + (maxExtra*2) + (cfg.hasPagamento?1:0) + 2 + (cfg.hasVendasPorVendedor?1:0) + (cfg.hasVendedorResponsavel?1:0);
   const rowsHtml = visible.length === 0
     ? `<tr class="empty-row"><td colspan="${colCount}"><span class="empty-icon">◌</span>${emptyMsg}</td></tr>`
     : visible.map(row => {
@@ -12477,6 +12478,13 @@ function renderEntitySection(key){
                         onchange="onPagamentoMesSelect(this,'${key}')">${MONTHS.map(m => `<option value="${m}" ${row.mesPagamento===m?'selected':''}>${monthShort(m)}</option>`).join('')}</select>` : ''}
               </td>`;
             }
+            cells += `<td>${notaEmissaoBotoesHtml('lancamentos', row.id, key, row.podeEmitir, row.podeEmitirEm, row.notaEmitida, row.notaEmitidaEm, podeVisar, row.dataMinimaEmissao)}</td>`;
+            cells += `<td>${anexoNotaCelulaHtml('lancamentos', row.id, key, row.notaArquivoPath, row.notaArquivoNome, podeVisar)}</td>`;
+          } else if(!cfg.hasPagamento && fi === cfg.fields.length - 1){
+            // Cursos não tem coluna de Pagamento, mas ainda precisa de Nota
+            // Fiscal/Anexo — ancora no último campo da linha.
+            cells += `<td>${notaEmissaoBotoesHtml('lancamentos', row.id, key, row.podeEmitir, row.podeEmitirEm, row.notaEmitida, row.notaEmitidaEm, podeVisar, row.dataMinimaEmissao)}</td>`;
+            cells += `<td>${anexoNotaCelulaHtml('lancamentos', row.id, key, row.notaArquivoPath, row.notaArquivoNome, podeVisar)}</td>`;
           }
         });
         if(!isFinanceiro){
@@ -12569,7 +12577,7 @@ function renderEntitySection(key){
           <thead>
             <tr>
               <th class="col-mes">Mês</th>
-              ${cfg.fields.map((f,fi) => `<th${f.key==='valorContrato'?' class="num col-valor" title="Valor do Contrato"':(f.key==='participacao'?' class="num col-pct"':(f.type==='number'?' class="num"':(fi===0?' class="col-nome"':'')))}>${f.key==='valorContrato'?'Valor':f.label}</th>${fi===0&&cfg.hasVendasPorVendedor&&!isFinanceiro?('<th style="width:150px">'+(isAdmin?'Vendas por vendedora':'Sua venda')+'</th>'):''}${fi===0&&cfg.hasVendedorResponsavel&&!isFinanceiro?'<th style="width:150px">Quem vendeu?</th>':''}${f.key===cfg.pagamentoAposCampo&&cfg.hasPagamento?'<th style="width:110px">Pagamento</th>':''}`).join('')}
+              ${cfg.fields.map((f,fi) => `<th${f.key==='valorContrato'?' class="num col-valor" title="Valor do Contrato"':(f.key==='participacao'?' class="num col-pct"':(f.type==='number'?' class="num"':(fi===0?' class="col-nome"':'')))}>${f.key==='valorContrato'?'Valor':f.label}</th>${fi===0&&cfg.hasVendasPorVendedor&&!isFinanceiro?('<th style="width:150px">'+(isAdmin?'Vendas por vendedora':'Sua venda')+'</th>'):''}${fi===0&&cfg.hasVendedorResponsavel&&!isFinanceiro?'<th style="width:150px">Quem vendeu?</th>':''}${f.key===cfg.pagamentoAposCampo&&cfg.hasPagamento?'<th style="width:110px">Pagamento</th><th style="width:170px">Nota Fiscal</th><th style="width:140px">Anexo</th>':(!cfg.hasPagamento&&fi===cfg.fields.length-1?'<th style="width:170px">Nota Fiscal</th><th style="width:140px">Anexo</th>':'')}`).join('')}
               ${isFinanceiro ? '' : `
               <th class="num">% Comissão</th>
               <th>Vendedor</th>
