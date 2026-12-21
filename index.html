@@ -2070,7 +2070,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-21-02';
+const APP_BUILD = '2026-12-21-03';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -11946,8 +11946,8 @@ function updateEntityCell(key, id, field, value){
   // repetirPlanoMensalAutomaticamente), sem esperar o clique no 🔁.
   const virouPlanoMensal = key === 'consultoria' && field === 'tipo' && value === 'Mensal' && r.tipo !== 'Mensal';
   r[field] = value;
-  // Matheus Costa, Davidson e Gustavo têm comissão fixa em Consultoria a
-  // partir de 2027 — ao escolher um deles como vendedor, já trava o % certo.
+  // Matheus Costa e Gustavo têm comissão fixa em Consultoria a partir de
+  // 2027 — ao escolher um deles como vendedor, já trava o % certo.
   const PCT_FIELD_POR_VENDEDOR = {vendedor:'comissaoPercent', vendedor2:'comissaoPercent2', vendedor3:'comissaoPercent3'};
   if(PCT_FIELD_POR_VENDEDOR[field]){
     const fixo = comissaoFixaConsultoria(key, r, value);
@@ -12132,11 +12132,12 @@ function entityRemainingAfterPartner(row){
   return base - (base * (totalPct/100));
 }
 
-/* Matheus Costa, Davidson e Gustavo têm comissão fixa em Consultoria — não
-   importa o que estiver digitado no campo de %, vale sempre esse número.
-   2026 já foi fechado manualmente pela Soraya, então só vale a partir de
-   2027 em diante (não é retroativo). */
-const COMISSAO_FIXA_CONSULTORIA = { 'Matheus Costa': 5, 'Davidson': 5, 'Gustavo': 10 };
+/* Matheus Costa e Gustavo têm comissão fixa em Consultoria — não importa
+   o que estiver digitado no campo de %, vale sempre esse número. Davidson
+   NÃO entra nessa regra (comissão dele é digitada normalmente). 2026 já
+   foi fechado manualmente pela Soraya, então só vale a partir de 2027 em
+   diante (não é retroativo). */
+const COMISSAO_FIXA_CONSULTORIA = { 'Matheus Costa': 5, 'Gustavo': 10 };
 function comissaoFixaConsultoria(key, row, vendedorNome){
   if(key !== 'consultoria') return null;
   if((row.ano||2026) < 2027) return null;
