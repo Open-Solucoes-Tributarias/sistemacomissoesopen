@@ -2070,7 +2070,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-18-03';
+const APP_BUILD = '2026-12-21-01';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -11937,6 +11937,10 @@ function updateEntityCell(key, id, field, value){
     render();
     return;
   }
+  // Plano Mensal em Consultoria é assinatura recorrente — assim que vira
+  // "Mensal", repete sozinho pros meses seguintes (ver
+  // repetirPlanoMensalAutomaticamente), sem esperar o clique no 🔁.
+  const virouPlanoMensal = key === 'consultoria' && field === 'tipo' && value === 'Mensal' && r.tipo !== 'Mensal';
   r[field] = value;
   if(isFinanceiro && !isAdmin){
     const campoDb = campoFinanceiroEntidade(key, field);
@@ -11944,12 +11948,57 @@ function updateEntityCell(key, id, field, value){
   } else {
     persistEntityRows(key);
   }
+  if(virouPlanoMensal) repetirPlanoMensalAutomaticamente(key, id);
   if(field === "mes" || field === "vendedor" || field === "vendedor2" || field === "vendedor3" || field === "parceiro" || field === "vendedorResponsavel") render();
   else {
     updateEntitySummaries(key);
     if(field === "valorContrato" || field === "comissaoPercent" || field === "comissaoPercent2" || field === "comissaoPercent3" || field === "participacao"){
       updateEntityRowCalc(key, id);
     }
+  }
+}
+
+/* Plano Mensal é uma assinatura recorrente — assim que o Tipo de contrato
+   vira "Mensal", já cria sozinho os lançamentos dos meses seguintes até
+   dezembro do ano seguinte ao do lançamento original, sem precisar do
+   clique manual no 🔁. Dentro do mesmo ano, copia como está (igual o 🔁
+   já fazia); virando o ano, nasce "renovado": pagamento e nota zerados,
+   igual a duplicação manual pra ano seguinte. */
+function repetirPlanoMensalAutomaticamente(key, id){
+  const st = state[key];
+  const r = st.rows.find(function(x){ return x.id === id; });
+  if(!r) return;
+  const mainField = ENTITIES[key].fields[0].key;
+  const anoOrigem = r.ano || 2026;
+  const anoLimite = anoOrigem + 1;
+  let criados = 0;
+  let step = 1;
+  while(true){
+    const alvo = nextMonthYear(r.mes, anoOrigem, step);
+    if(alvo.ano > anoLimite) break;
+    const exists = st.rows.some(function(x){
+      return x.ano === alvo.ano && x.mes === alvo.mes && (x[mainField]||"") === (r[mainField]||"");
+    });
+    if(!exists){
+      const cloneExtras = Array.isArray(r.extraVendedores) ? r.extraVendedores.map(function(ev){ return {...ev, id: Date.now()+Math.random()}; }) : [];
+      const copy = alvo.ano === anoOrigem
+        ? {...r, id: st.nextId++, mes: alvo.mes, ano: alvo.ano, extraVendedores: cloneExtras}
+        : {...r, id: st.nextId++, mes: alvo.mes, ano: alvo.ano, extraVendedores: cloneExtras,
+            pago: false, mesPagamento: null, notaEmitida: false, notaEmitidaEm: null,
+            podeEmitir: false, podeEmitirEm: null, notaArquivoPath: null, notaArquivoNome: null,
+            dataMinimaEmissao: null, renovacao: true, upgrade: false, novoContrato: false};
+      st.rows.push(copy);
+      criados++;
+      if(alvo.ano !== 2026 && extraYears.indexOf(alvo.ano) === -1) extraYears.push(alvo.ano);
+    }
+    step++;
+  }
+  if(criados){
+    persistExtraYears();
+    persistEntityRows(key);
+    render();
+    const label = r[mainField] || 'este lançamento';
+    showAlert(`"${label}" virou Plano Mensal — criei ${criados} lançamento${criados===1?'':'s'} automaticamente pros próximos meses, até dezembro de ${anoLimite}. Pode conferir e ajustar o que precisar.`);
   }
 }
 
