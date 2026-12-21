@@ -2070,7 +2070,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
    quando há uma versão mais nova, em vez de confiar na pessoa lembrar de
    recarregar. Uma aba do Chrome deixada aberta por dias, sem nunca dar
    F5, não busca HTML novo sozinha — só JS que roda ali dentro pode notar. */
-const APP_BUILD = '2026-12-21-01';
+const APP_BUILD = '2026-12-21-02';
 
 /* ---------------- Autenticação (Supabase Auth) ----------------
    O sistema agora exige login: o banco só aceita leitura/escrita de
@@ -7396,7 +7396,7 @@ function getComissoesPorStatus(pago){
       if((r.ano||2026) !== yearFilter) return;
       if(!!r.pago !== pago) return;
       const base = entityRemainingAfterPartner(r);
-      getRowSellerAssignments(r).forEach(a => {
+      getRowSellerAssignments(r, key).forEach(a => {
         const comissao = base * (a.percent/100);
         if(comissao <= 0) return;
         out.push({
@@ -8483,7 +8483,7 @@ function getSellerBreakdown(){
       const base = entityRemainingAfterPartner(r);
       const premium = key === 'publicos' && r.tipo === 'Plano Premium';
       const contaComoSistema = premium || r.upgrade;
-      getRowSellerAssignments(r).forEach(a => {
+      getRowSellerAssignments(r, key).forEach(a => {
         ensure(a.vendedor);
         const valor = base * (a.percent/100);
         /* Plano premium (Órgãos Públicos) e upgrade (qualquer entidade) são
@@ -8622,7 +8622,7 @@ function getSellerReceivable(mes){
       const base = entityRemainingAfterPartner(r);
       const premium = key === 'publicos' && r.tipo === 'Plano Premium';
       const contaComoSistema = premium || r.upgrade;
-      getRowSellerAssignments(r).forEach(a => {
+      getRowSellerAssignments(r, key).forEach(a => {
         const deSistema = ehVendedorDeSistema(a.vendedor);
         let valor;
         if(r.acordo){
@@ -8694,7 +8694,7 @@ function detalheFechamento(pessoa, origem, mes){
         if(!contaComoSistema || !deSistema) return;
         const mainField = ENTITIES[key].fields[0].key;
         const base = entityRemainingAfterPartner(r);
-        getRowSellerAssignments(r).forEach(function(a){
+        getRowSellerAssignments(r, key).forEach(function(a){
           if(a.vendedor !== pessoa) return;
           const ok = (key !== 'consultoria') ? noPeriodoLancamento(r) : elegivelNoFechamento(r, mes);
           if(!ok) return;
@@ -8722,7 +8722,7 @@ function detalheFechamento(pessoa, origem, mes){
       const contaComoSistema = premium || r.upgrade;
       if(contaComoSistema && deSistema) return;   // esse foi pro total de Sistema, não conta aqui
       const base = entityRemainingAfterPartner(r);
-      getRowSellerAssignments(r).forEach(function(a){
+      getRowSellerAssignments(r, key).forEach(function(a){
         if(a.vendedor !== pessoa) return;
         if(r.acordo){
           // Acordo não tem um pago/não-pago único: cada parcela paga é a
@@ -9046,7 +9046,7 @@ function getMonthlyTotals(){
     state[key].rows.forEach(r => {
       if((r.ano||2026) !== yearFilter) return;
       const base = entityRemainingAfterPartner(r);
-      getRowSellerAssignments(r).forEach(a => {
+      getRowSellerAssignments(r, key).forEach(a => {
         totals[r.mes] += base * (a.percent/100);
       });
     });
@@ -11590,6 +11590,10 @@ function updateExtraVendedorField(key, rowId, slotId, field, value){
   const ev = r.extraVendedores.find(e => e.id === slotId);
   if(!ev) return;
   ev[field] = value;
+  if(field === 'vendedor'){
+    const fixo = comissaoFixaConsultoria(key, r, value);
+    if(fixo !== null) ev.percent = fixo;
+  }
   persistEntityRows(key);
   render();
 }
@@ -11942,6 +11946,13 @@ function updateEntityCell(key, id, field, value){
   // repetirPlanoMensalAutomaticamente), sem esperar o clique no 🔁.
   const virouPlanoMensal = key === 'consultoria' && field === 'tipo' && value === 'Mensal' && r.tipo !== 'Mensal';
   r[field] = value;
+  // Matheus Costa, Davidson e Gustavo têm comissão fixa em Consultoria a
+  // partir de 2027 — ao escolher um deles como vendedor, já trava o % certo.
+  const PCT_FIELD_POR_VENDEDOR = {vendedor:'comissaoPercent', vendedor2:'comissaoPercent2', vendedor3:'comissaoPercent3'};
+  if(PCT_FIELD_POR_VENDEDOR[field]){
+    const fixo = comissaoFixaConsultoria(key, r, value);
+    if(fixo !== null) r[PCT_FIELD_POR_VENDEDOR[field]] = fixo;
+  }
   if(isFinanceiro && !isAdmin){
     const campoDb = campoFinanceiroEntidade(key, field);
     if(campoDb) editarCampoFinanceiroRPC('lancamentos', id, campoDb, value);
@@ -12016,7 +12027,7 @@ function getEntityVisible(key){
   let list = st.rows.filter(r => (r.ano||2026) === yearFilter);
   list = st.filter === "Todos" ? list : list.filter(r => r.mes === st.filter);
   if(st.vendorFilter !== "Todos"){
-    list = list.filter(r => getRowSellerAssignments(r).some(a => a.vendedor === st.vendorFilter));
+    list = list.filter(r => getRowSellerAssignments(r, key).some(a => a.vendedor === st.vendorFilter));
   }
   if(ENTITIES[key].hasPagamento && st.filtroPago && st.filtroPago !== "Todos"){
     list = list.filter(r => (st.filtroPago === "Pago") === !!r.pago);
@@ -12121,14 +12132,30 @@ function entityRemainingAfterPartner(row){
   return base - (base * (totalPct/100));
 }
 
-function getRowSellerAssignments(r){
+/* Matheus Costa, Davidson e Gustavo têm comissão fixa em Consultoria — não
+   importa o que estiver digitado no campo de %, vale sempre esse número.
+   2026 já foi fechado manualmente pela Soraya, então só vale a partir de
+   2027 em diante (não é retroativo). */
+const COMISSAO_FIXA_CONSULTORIA = { 'Matheus Costa': 5, 'Davidson': 5, 'Gustavo': 10 };
+function comissaoFixaConsultoria(key, row, vendedorNome){
+  if(key !== 'consultoria') return null;
+  if((row.ano||2026) < 2027) return null;
+  if(!vendedorNome || !COMISSAO_FIXA_CONSULTORIA.hasOwnProperty(vendedorNome)) return null;
+  return COMISSAO_FIXA_CONSULTORIA[vendedorNome];
+}
+function comissaoPercentEfetivo(key, row, vendedorNome, percentDigitado){
+  const fixo = comissaoFixaConsultoria(key, row, vendedorNome);
+  return fixo !== null ? fixo : (Number(percentDigitado)||0);
+}
+
+function getRowSellerAssignments(r, key){
   const list = [];
-  if(r.vendedor) list.push({vendedor: r.vendedor, percent: Number(r.comissaoPercent)||0});
-  if(r.vendedor2) list.push({vendedor: r.vendedor2, percent: Number(r.comissaoPercent2)||0});
-  if(r.vendedor3) list.push({vendedor: r.vendedor3, percent: Number(r.comissaoPercent3)||0});
+  if(r.vendedor) list.push({vendedor: r.vendedor, percent: comissaoPercentEfetivo(key, r, r.vendedor, r.comissaoPercent)});
+  if(r.vendedor2) list.push({vendedor: r.vendedor2, percent: comissaoPercentEfetivo(key, r, r.vendedor2, r.comissaoPercent2)});
+  if(r.vendedor3) list.push({vendedor: r.vendedor3, percent: comissaoPercentEfetivo(key, r, r.vendedor3, r.comissaoPercent3)});
   if(Array.isArray(r.extraVendedores)){
     r.extraVendedores.forEach(ev => {
-      if(ev.vendedor) list.push({vendedor: ev.vendedor, percent: Number(ev.percent)||0});
+      if(ev.vendedor) list.push({vendedor: ev.vendedor, percent: comissaoPercentEfetivo(key, r, ev.vendedor, ev.percent)});
     });
   }
   return list;
@@ -12170,7 +12197,7 @@ function computeEntityTotals(key, visible){
     const valorContrato = Number(r.valorContrato)||0;
     if(!r.acordo) t.contrato += valorContrato;
     const baseAposParceiro = entityRemainingAfterPartner(r);
-    getRowSellerAssignments(r).forEach(a => {
+    getRowSellerAssignments(r, key).forEach(a => {
       const commission = baseAposParceiro * (a.percent/100);
       t.comissao += commission;
       /* Quem não é vendedora de Sistema só aparece no próprio card com o
@@ -12195,10 +12222,11 @@ function computeEntityTotals(key, visible){
   return t;
 }
 
-function entityRowCommission(r, slot){
+function entityRowCommission(r, slot, key){
   const base = entityRemainingAfterPartner(r);
+  const vendField = slot === 3 ? 'vendedor3' : (slot === 2 ? 'vendedor2' : 'vendedor');
   const pctField = slot === 3 ? 'comissaoPercent3' : (slot === 2 ? 'comissaoPercent2' : 'comissaoPercent');
-  const pct = Number(r[pctField])||0;
+  const pct = comissaoPercentEfetivo(key, r, r[vendField], r[pctField]);
   return base * (pct/100);
 }
 
@@ -12206,11 +12234,11 @@ function updateEntityRowCalc(key, id){
   const r = state[key].rows.find(r => r.id === id);
   if(!r) return;
   const el1 = document.getElementById('calc1-'+key+'-'+id);
-  if(el1) el1.textContent = fmtMoney(entityRowCommission(r, 1));
+  if(el1) el1.textContent = fmtMoney(entityRowCommission(r, 1, key));
   const el2 = document.getElementById('calc2-'+key+'-'+id);
-  if(el2) el2.textContent = fmtMoney(entityRowCommission(r, 2));
+  if(el2) el2.textContent = fmtMoney(entityRowCommission(r, 2, key));
   const el3 = document.getElementById('calc3-'+key+'-'+id);
-  if(el3) el3.textContent = fmtMoney(entityRowCommission(r, 3));
+  if(el3) el3.textContent = fmtMoney(entityRowCommission(r, 3, key));
   const elP = document.getElementById('calcParceiro-'+key+'-'+id);
   if(elP) elP.textContent = fmtMoney((Number(r.valorContrato)||0) * (parsePercent(r.participacao)/100));
 }
@@ -12534,28 +12562,32 @@ function renderEntitySection(key){
           }
         });
         if(!isFinanceiro){
+        const fixo1 = comissaoFixaConsultoria(key, row, row.vendedor);
+        const fixo2 = comissaoFixaConsultoria(key, row, row.vendedor2);
+        const fixo3 = comissaoFixaConsultoria(key, row, row.vendedor3);
         cells += `<td class="col-pct">
-          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${row.comissaoPercent===null||row.comissaoPercent===undefined?'':row.comissaoPercent}" data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
-          <div class="calc-value" id="calc1-${key}-${row.id}">${fmtMoney(entityRowCommission(row,1))}</div>
+          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${fixo1!==null?fixo1:(row.comissaoPercent===null||row.comissaoPercent===undefined?'':row.comissaoPercent)}" ${fixo1!==null?'disabled title="Comissão fixa pra este vendedor em Consultoria (a partir de 2027) — não dá pra editar"':''} data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
+          <div class="calc-value" id="calc1-${key}-${row.id}">${fmtMoney(entityRowCommission(row,1,key))}</div>
         </td>`;
         cells += `<td><select data-entity="${key}" data-id="${row.id}" data-field="vendedor" onchange="onEntitySelectField(this)"><option value="">—</option>${entityVendorsForCurrentUser(key).map(v => `<option value="${esc(v)}" ${row.vendedor===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td>`;
         cells += `<td class="col-pct">
-          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${row.comissaoPercent2===null||row.comissaoPercent2===undefined?'':row.comissaoPercent2}" data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent2" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
-          <div class="calc-value" id="calc2-${key}-${row.id}">${fmtMoney(entityRowCommission(row,2))}</div>
+          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${fixo2!==null?fixo2:(row.comissaoPercent2===null||row.comissaoPercent2===undefined?'':row.comissaoPercent2)}" ${fixo2!==null?'disabled title="Comissão fixa pra este vendedor em Consultoria (a partir de 2027) — não dá pra editar"':''} data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent2" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
+          <div class="calc-value" id="calc2-${key}-${row.id}">${fmtMoney(entityRowCommission(row,2,key))}</div>
         </td>`;
         cells += `<td><select data-entity="${key}" data-id="${row.id}" data-field="vendedor2" onchange="onEntitySelectField(this)"><option value="">—</option>${entityVendorsForCurrentUser(key).map(v => `<option value="${esc(v)}" ${row.vendedor2===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td>`;
         cells += `<td class="col-pct">
-          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${row.comissaoPercent3===null||row.comissaoPercent3===undefined?'':row.comissaoPercent3}" data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent3" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
-          <div class="calc-value" id="calc3-${key}-${row.id}">${fmtMoney(entityRowCommission(row,3))}</div>
+          <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${fixo3!==null?fixo3:(row.comissaoPercent3===null||row.comissaoPercent3===undefined?'':row.comissaoPercent3)}" ${fixo3!==null?'disabled title="Comissão fixa pra este vendedor em Consultoria (a partir de 2027) — não dá pra editar"':''} data-entity="${key}" data-id="${row.id}" data-field="comissaoPercent3" oninput="onEntityNumInput(this)" /><span class="pct-suffix">%</span></div>
+          <div class="calc-value" id="calc3-${key}-${row.id}">${fmtMoney(entityRowCommission(row,3,key))}</div>
         </td>`;
         cells += `<td><select data-entity="${key}" data-id="${row.id}" data-field="vendedor3" onchange="onEntitySelectField(this)"><option value="">—</option>${entityVendorsForCurrentUser(key).map(v => `<option value="${esc(v)}" ${row.vendedor3===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td>`;
         for(let i=0; i<maxExtra; i++){
           const ev = (row.extraVendedores||[])[i];
           const slotNum = 4+i;
           if(ev){
-            const evValor = entityRemainingAfterPartner(row) * ((Number(ev.percent)||0)/100);
+            const fixoEv = comissaoFixaConsultoria(key, row, ev.vendedor);
+            const evValor = entityRemainingAfterPartner(row) * (comissaoPercentEfetivo(key, row, ev.vendedor, ev.percent)/100);
             cells += `<td class="col-pct">
-              <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${ev.percent===null||ev.percent===undefined?'':ev.percent}" onchange="updateExtraVendedorField('${key}',${row.id},${ev.id},'percent',this.value===''?null:parseFloat(this.value))" /><span class="pct-suffix">%</span></div>
+              <div class="pct-wrap"><input class="num" type="number" step="0.1" min="0" placeholder="0" value="${fixoEv!==null?fixoEv:(ev.percent===null||ev.percent===undefined?'':ev.percent)}" ${fixoEv!==null?'disabled title="Comissão fixa pra este vendedor em Consultoria (a partir de 2027) — não dá pra editar"':''} onchange="updateExtraVendedorField('${key}',${row.id},${ev.id},'percent',this.value===''?null:parseFloat(this.value))" /><span class="pct-suffix">%</span></div>
               <div class="calc-value">${fmtMoney(evValor)}</div>
             </td>`;
             cells += `<td>
@@ -15280,7 +15312,7 @@ function montarRelatorioMes(mes){
     const lista = state[key].rows.filter(function(r){ return (r.ano||2026) === ano && r.mes === mes; });
     const linhas = lista.map(function(r){
       const base = entityRemainingAfterPartner(r);
-      const com = getRowSellerAssignments(r)
+      const com = getRowSellerAssignments(r, key)
         .map(function(a){ return a.vendedor + ' ' + fmtMoney(base * (a.percent/100)); }).join(' · ');
       const quem = cfg.hasVendasPorVendedor
         ? ((r.vendasVendedoras||[]).map(function(v){ return v.vendedor + ' ' + fmtMoney(Number(v.valor)||0); }).join(' · ') || '—')
